@@ -1,0 +1,20 @@
+Projectiles: {
+	SwordWorld: {
+		DisplayName: Мир тысячи мечей
+		Tooltip:
+			'''
+			Целый мир для мечей
+			ПКМ - открыть мир
+			ЛКМ - воспользоваться миром
+			'''
+		ToolTip:
+			'''
+			Хранилище для мечей
+			ПКМ - открыть интерфейс
+			ЛКМ - создать меч-порталы
+			'''
+	}
+
+	HomingSword.DisplayName: Самонаводящийся меч
+	SwordPortal.DisplayName: Sword Portal
+}
