@@ -73,69 +73,99 @@ namespace ThousandSwordsWorld.UI
             }
         }
 
+        private bool isProcessingClick = false;
+
         private void OnSlotClick(int index)
         {
-            // Проверяем, что операция выполняется на стороне владельца
-            if (storageItem == null || Main.myPlayer != Main.LocalPlayer.whoAmI) 
+            // Блокировка повторных кликов
+            if (isProcessingClick || storageItem == null || Main.myPlayer != Main.LocalPlayer.whoAmI) 
                 return;
-
-            Player player = Main.LocalPlayer;
-            Item mouseItem = Main.mouseItem;
-
-            // Добавление предмета
-            if (!mouseItem.IsAir && IsSwordValid(mouseItem))
+            
+            isProcessingClick = true;
+            try
             {
-                if (storageItem.storedSwords.Count < SwordWorld.MaxSwords)
+                Player player = Main.LocalPlayer;
+                Item mouseItem = Main.mouseItem;
+
+                // Добавление предмета
+                if (!mouseItem.IsAir && IsSwordValid(mouseItem))
                 {
-                    // 1. Добавляем в хранилище
-                    storageItem.storedSwords.Add(mouseItem.type);
-                    
-                    // 2. Уменьшаем стак (только у владельца)
-                    mouseItem.stack--;
-                    
-                    // 3. Очищаем если стак закончился
-                    if (mouseItem.stack <= 0)
-                        mouseItem.TurnToAir();
-                    
-                    // 4. Синхронизация
-                    SyncStorage(storageItem);
-                    
-                    SoundEngine.PlaySound(SoundID.Grab);
-                    UpdateSlots();
+                    if (storageItem.storedSwords.Count < SwordWorld.MaxSwords)
+                    {
+                        // Проверка на дубликаты
+                        if (storageItem.storedSwords.Contains(mouseItem.type))
+                        {
+                            Main.NewText("Этот предмет уже в хранилище!", Color.Orange);
+                            return;
+                        }
+
+                        storageItem.storedSwords.Add(mouseItem.type);
+                        
+                        // Сетевой режим: только для владельца
+                        if (Main.netMode == NetmodeID.SinglePlayer)
+                        {
+                            mouseItem.stack--;
+                            if (mouseItem.stack <= 0) mouseItem.TurnToAir();
+                        }
+                        // Мультиплеер: синхронизировать
+                        else
+                        {
+                            Item item = mouseItem.Clone();
+                            item.stack = 1;
+                            player.inventory[player.selectedItem].stack--;
+                            
+                            if (player.inventory[player.selectedItem].stack <= 0)
+                                player.inventory[player.selectedItem].TurnToAir();
+                            
+                            // Синхронизация инвентаря
+                            NetMessage.SendData(MessageID.SyncEquipment, -1, -1, null, player.whoAmI, player.selectedItem);
+                        }
+                        
+                        SoundEngine.PlaySound(SoundID.Grab);
+                        SyncStorage();
+                        UpdateSlots();
+                        return;
+                    }
+                    Main.NewText("Хранилище заполнено!", Color.Red);
                     return;
                 }
-                Main.NewText("Хранилище заполнено!", Color.Red);
-                return;
-            }
 
-            // Извлечение предмета
-            if (index < storageItem.storedSwords.Count)
+                // Извлечение предмета
+                if (index < storageItem.storedSwords.Count)
+                {
+                    int swordType = storageItem.storedSwords[index];
+                    player.QuickSpawnItem(player.GetSource_FromThis(), swordType, 1);
+                    storageItem.storedSwords.RemoveAt(index);
+                    SoundEngine.PlaySound(SoundID.Grab);
+                    SyncStorage();
+                    UpdateSlots();
+                }
+            }
+            finally
             {
-                int swordType = storageItem.storedSwords[index];
-                player.QuickSpawnItem(player.GetSource_FromThis(), swordType, 1);
-                storageItem.storedSwords.RemoveAt(index);
-                SyncStorage(storageItem);
-                SoundEngine.PlaySound(SoundID.Grab);
-                UpdateSlots();
+                isProcessingClick = false;
             }
         }
-        private void SyncStorage(SwordWorld storage)
+
+        private void SyncStorage()
         {
-            // Локальная синхронизация
-            if (Main.netMode == NetmodeID.SinglePlayer)
-                return;
-                
-            // Сетевая синхронизация
-            var packet = ModContent.GetInstance<Mod>().GetPacket();
-            packet.Write((byte)1);
-            packet.Write(storage.Item.whoAmI);
-            packet.Write(storage.storedSwords.Count);
-            foreach (var type in storage.storedSwords)
-                packet.Write(type);
-            packet.Send();
+            if (storageItem == null) return;
+
+            // Синхронизация в мультиплеере
+            if (Main.netMode == NetmodeID.MultiplayerClient)
+            {
+                var packet = ModContent.GetInstance<ThousandSwords>().GetPacket();
+                packet.Write((byte)1); // Packet ID
+                packet.Write(storageItem.Item.whoAmI);
+                packet.Write(storageItem.storedSwords.Count);
+                foreach (var type in storageItem.storedSwords)
+                    packet.Write(type);
+                packet.Send();
+            }
             
-            // Синхронизация инвентаря игрока
-            NetMessage.SendData(MessageID.SyncEquipment, -1, -1, null, Main.myPlayer);
+            // Помечаем мир как измененный для сохранения
+            if (Main.netMode != NetmodeID.Server)
+                Main.LocalPlayer.chest = -1;
         }
         private bool IsSwordValid(Item item)
 {
